@@ -9,7 +9,7 @@ def generate_password():
     password = ''.join(random.choice(lower_characters + upper_characters + digit_characters + special_characters) for i in range(length))
     return password
 
-def password_strength(password):
+def password_strength_check(password):
     global password_strength 
     password_strength = False
     if len(password) < 12:
@@ -52,16 +52,16 @@ def password_strength(password):
 
 print("Welcome to Shang Wei's Password Generator!")
 print("Here you are able to generate a strong password and check the strength of your password.")
-choice1 = input("Would you like to generate a password or check the strength of your password? (Enter '1' to generate a password, '2' to check the strength of your password): ")
+choice1 = input("Would you like to generate a password or check the strength of your password? (Enter '1' to generate a password, '2' to check the strength of your password): ").strip()
 if choice1 != "1" and choice1 != "2":
     print("Invalid input. Please enter '1' or '2'.")
 elif choice1 == "1":
     print(generate_password())
 elif choice1 == "2":
     password = input("Enter your password: ")
-    print(password_strength(password))
+    print(password_strength_check(password))
     if password_strength != True:
-        choice2 = input("Would you like to generate a stronger password? (Enter 'yes' or 'no'): ").lower()
+        choice2 = input("Would you like to generate a stronger password? (Enter 'yes' or 'no'): ").strip().lower()
         if choice2 != "yes" and choice2 != "no":
             print("Invalid input. Please enter 'yes' or 'no'.")
         elif choice2 == "yes":
