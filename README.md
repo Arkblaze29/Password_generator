@@ -78,6 +78,9 @@ the clipboard. Reveal text cannot be selected; use explicit copy buttons.
 Automatic backups live in `<vault filename>.backups` beside the vault. The five
 most recent app-generated versions are retained. A write fails safely if its
 required backup cannot be created. Do not put unrelated files in this folder.
+History is pruned only after the updated vault is durably saved. A failed replacement
+can leave an additional encrypted snapshot; retries reuse it so existing
+history is preserved instead of being replaced by duplicate backups.
 
 To restore, lock the app, choose **Restore backup**, select the encrypted source,
 choose a **new destination filename**, and enter the password used for that

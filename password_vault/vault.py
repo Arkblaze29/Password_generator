@@ -285,27 +285,45 @@ class VaultService:
         finally:
             temp.unlink(missing_ok=True)
 
-    def _write_backup(self, data: bytes, password: str):
-        folder = self._path.parent / (self._path.name + ".backups")
+    @staticmethod
+    def _backup_versions(folder: Path) -> list[tuple[int, Path]]:
         if folder.is_symlink():
             raise VaultError("The backup folder cannot be a symbolic link.")
-        folder.mkdir(mode=0o700, exist_ok=True)
         # Sequence numbers encode write order independently of wall-clock changes.
         # Match only our own names; unrelated user files are never pruned.
         backups = []
         for file in folder.glob("*.kdbx"):
             match = re.fullmatch(r"([0-9]{20})-[0-9a-f]{32}\.kdbx", file.name)
             if match:
+                if file.is_symlink():
+                    raise VaultError("Automatic backup files cannot be symbolic links.")
                 backups.append((int(match[1]), file))
-        sequence = max((number for number, _ in backups), default=0) + 1
+        return sorted(backups, key=lambda item: item[0], reverse=True)
+
+    def _write_backup(self, data: bytes, password: str) -> Path:
+        folder = self._path.parent / (self._path.name + ".backups")
+        if folder.is_symlink():
+            raise VaultError("The backup folder cannot be a symbolic link.")
+        folder.mkdir(mode=0o700, exist_ok=True)
+        backups = self._backup_versions(folder)
+        if backups and _read_bytes(backups[0][1]) == data:
+            # A previous attempt may have saved this snapshot before replacement
+            # failed. Reuse its exact encrypted bytes, including across restarts.
+            # Confirm directory durability again in case the prior fsync failed.
+            _sync_directory(folder)
+            return backups[0][1]
+        sequence = backups[0][0] + 1 if backups else 1
         if sequence >= 10**20:
             raise VaultError("Backup sequence exhausted. Choose a new vault location.")
         target = folder / f"{sequence:020d}-{uuid.uuid4().hex}.kdbx"
         self._write_new(target, data, password)
-        # Retain this pre-save version plus the four immediately preceding ones.
-        # Prune before committing so cleanup failure cannot look like save success.
-        for _, old in sorted(backups, key=lambda item: item[0], reverse=True)[4:]:
+        return target
+
+    def _prune_backups(self, folder: Path):
+        # Retention advances only after the vault replacement is durable.
+        for _, old in self._backup_versions(folder)[5:]:
             old.unlink()
+        _sync_directory(folder)
 
     def _save(self, original: bytes, old_password: str):
         temp = None
@@ -314,17 +332,18 @@ class VaultService:
             data = self._serialize()
             temp = self._prepare_temp(self._path, data, self._db.password)
             self._current_bytes()
-            self._write_backup(original, old_password)
+            backup = self._write_backup(original, old_password)
             self._current_bytes()
             os.replace(temp, self._path)
             installed = True
             self._fingerprint = _digest(data)
             _sync_directory(self._path.parent)
+            self._prune_backups(backup.parent)
         except Exception:
             if installed:
                 self.lock()
                 raise VaultError(
-                    "The file was replaced, but durability could not be confirmed. "
+                    "The file was replaced, but backup cleanup or durability confirmation failed. "
                     "Reopen the vault and check the last change before continuing."
                 ) from None
             # Reload only the original bytes we verified, never a concurrently changed file.

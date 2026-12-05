@@ -3,6 +3,27 @@
 Date: 2026-12-06. Host: Windows x64, Python 3.14.6. All credentials used in
 verification are dummy data. No commits, pushes, releases or deployments made.
 
+## Backup history preservation on failed saves
+
+- Reproduced the review finding with a real temporary vault: pruning before
+  replacement deleted a historical snapshot even when replacement failed.
+- Retention now advances only after the vault replacement and directory sync
+  succeed. Failed attempts keep existing history; an identical encrypted pending
+  snapshot is reused on retry, including after service restart. Reused snapshots
+  reconfirm backup-directory durability before replacing the current file.
+- Regression coverage checks five failed replacements against the unchanged
+  original history, a retry after reopening, eventual five-version retention,
+  pending-snapshot sync failure and post-commit pruning failure/reopen behavior.
+- **50 tests passed**, including the configured KeePassXC round trip, using
+  `python -m pytest -q --basetemp=build/backup-retry-test-temp -p no:cacheprovider`
+  with `KEEPASSXC_CLI` configured and Qt offscreen. Ruff lint/format, `pip check`
+  and whitespace checks passed.
+- A focused independent source review found no concrete introduced defect.
+  Native filesystem/platform durability limitations documented below still apply.
+- Rebuilt the Windows bundle and passed its packaged self-test. Updated
+  executable/ZIP/checksum are under `dist/`; build log:
+  `build/packaging-backup-retry-fix.log`.
+
 ## Quiet light UI refresh
 
 The user approved the Quiet light direction, implemented with the existing

@@ -162,6 +162,87 @@ def test_failed_replace_preserves_original_and_rolls_back_memory(vault, monkeypa
     assert list(vault.path.parent.glob("*.tmp")) == []
 
 
+def test_failed_save_retries_preserve_history_until_success(vault, monkeypatch):
+    item_id = vault.add(LoginDraft("test", "", "dummy-0"))
+    for i in range(1, 6):
+        vault.update(item_id, LoginDraft("test", "", f"dummy-{i}"))
+    path = vault.path
+    original = path.read_bytes()
+    folder = path.parent / (path.name + ".backups")
+    history = {file.name: file.read_bytes() for file in folder.glob("*.kdbx")}
+    assert len(history) == 5
+
+    def fail_replace(*args):
+        raise OSError("simulated replacement failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("password_vault.vault.os.replace", fail_replace)
+        for attempt in range(5):
+            with pytest.raises(VaultError, match="original vault was not replaced"):
+                vault.update(item_id, LoginDraft("test", "", "not-saved"))
+            assert path.read_bytes() == original
+            assert vault.get(item_id).password == "dummy-5"
+            assert all(
+                (folder / name).exists() and (folder / name).read_bytes() == data
+                for name, data in history.items()
+            )
+            # One pending snapshot is enough, even after restarting the service.
+            assert len(list(folder.glob("*.kdbx"))) <= 6
+            if attempt == 2:
+                vault.lock()
+                vault.unlock(path, MASTER)
+
+    vault.update(item_id, LoginDraft("test", "", "dummy-6"))
+    passwords = {
+        PyKeePass(str(file), password=MASTER).entries[0].password for file in folder.glob("*.kdbx")
+    }
+    assert len(list(folder.glob("*.kdbx"))) == 5
+    assert passwords == {"dummy-1", "dummy-2", "dummy-3", "dummy-4", "dummy-5"}
+    assert vault.get(item_id).password == "dummy-6"
+
+
+def test_post_commit_backup_cleanup_failure_requires_reopen(vault, monkeypatch):
+    path = vault.path
+    original = path.read_bytes()
+
+    def fail_cleanup(*args):
+        raise OSError("simulated backup cleanup failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(vault, "_prune_backups", fail_cleanup, raising=False)
+        with pytest.raises(VaultError, match="file was replaced"):
+            vault.add(LoginDraft("installed", "", "dummy"))
+    assert vault.path is None
+    folder = path.parent / (path.name + ".backups")
+    assert any(file.read_bytes() == original for file in folder.glob("*.kdbx"))
+    vault.unlock(path, MASTER)
+    assert vault.list_logins()[0].title == "installed"
+
+
+def test_reused_pending_backup_must_confirm_durability_before_replace(vault, monkeypatch):
+    from password_vault import vault as module
+
+    path = vault.path
+    original = path.read_bytes()
+    folder = path.parent / (path.name + ".backups")
+    original_sync = module._sync_directory
+
+    def fail_backup_sync(directory):
+        if directory == folder:
+            raise OSError("simulated backup directory sync failure")
+        original_sync(directory)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(module, "_sync_directory", fail_backup_sync)
+        for _ in range(2):
+            with pytest.raises(VaultError, match="original vault was not replaced"):
+                vault.add(LoginDraft("not saved", "", "dummy"))
+            assert path.read_bytes() == original
+            assert len(list(folder.glob("*.kdbx"))) == 1
+    vault.add(LoginDraft("saved", "", "dummy"))
+    assert vault.list_logins()[0].title == "saved"
+
+
 def test_failed_backup_aborts_save(vault, monkeypatch):
     original = vault.path.read_bytes()
 

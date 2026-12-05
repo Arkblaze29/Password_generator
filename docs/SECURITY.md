@@ -34,13 +34,18 @@ can retain copies. Use normal OS account protection and disk encryption.
   temporary file, flush/fsync it, reopen it for verification, create a validated
   encrypted pre-save backup, check for outside changes and atomically replace the
   current vault. New files use exclusive hard-link publication to avoid clobbering.
+- Backup pruning happens only after replacement and directory durability
+  confirmation. Failed attempts preserve existing history and reuse an exact
+  encrypted pending snapshot on retry, including after restarting. A failed save
+  can therefore temporarily leave more than five versions. Reused snapshots must
+  confirm backup-directory durability before the current vault is replaced.
 - Directory fsync is performed on Linux. Windows file fsync is used, but Python
   does not supply the same portable directory-fsync guarantee there. Hardware,
   filesystem and power loss behavior still matter; backups remain necessary.
 - Failure before replacement preserves the original and rolls back in-memory
-  edits. Failure after replacement but before durability confirmation locks the
-  service and requires reopening to inspect the installed file. Create/restore
-  may leave a complete installed file if later durability confirmation fails;
+  edits. Failure after replacement during durability confirmation or backup
+  cleanup locks the service and requires reopening to inspect the installed file.
+  Create/restore may leave a complete installed file if later durability confirmation fails;
   they never overwrite an existing destination. Inspect it before retrying.
 - Temporary files and backups are encrypted. POSIX files use private creation
   permissions. Windows inherits the chosen folder's ACL; choose a private folder.
