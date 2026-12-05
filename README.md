@@ -10,6 +10,8 @@ personal project, not an independently audited password manager.
 
 ## What it does
 
+- Quiet light desktop layout with sidebar navigation, inline copy controls and
+  coordinated dialogs. Press `Ctrl+K` to focus search.
 - Creates and unlocks a local encrypted vault with one master password.
 - Adds, edits, deletes and searches logins; passwords are hidden by default.
 - Generates 12–128 character random passwords with configurable categories.
@@ -63,7 +65,8 @@ manager after inspecting the error. The Windows package does not run on Linux.
 3. Select a login to reveal or copy it. The website field does not open a browser.
 4. Lock before leaving the computer. Locking closes editors and discards unsaved
    changes. A save already in progress finishes while the interface stays locked.
-5. Use **Back up** to save an encrypted copy on another device. Backups next to
+5. Choose **Backup & restore → Save encrypted backup** to keep a copy on another device.
+   Use **Vault settings** to change the master password or see the security defaults. Backups next to
    the vault protect against editing mistakes, not disk failure.
 
 Clipboard managers, Windows clipboard history/cloud clipboard, KDE Klipper,

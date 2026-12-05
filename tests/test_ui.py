@@ -133,3 +133,77 @@ def test_master_dialog_confirmation_and_scrub(qapp, qtbot):
     assert submitted == [("", "dummy master password")]
     assert dialog.password.edit.text() == ""
     assert dialog.confirm.edit.text() == ""
+
+
+def test_sidebar_panels_keep_existing_security_workflow(qapp, qtbot, tmp_path):
+    from password_vault.dialogs import BackupDialog, GeneratorDialog, VaultSettingsDialog
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.show()
+    window.controller.request("create", tmp_path / "sidebar.kdbx", "dummy master password")
+    qtbot.waitUntil(lambda: window.controller.is_unlocked, timeout=10000)
+    wait_idle(qtbot, window)
+    qtbot.mouseClick(window.generator_button, Qt.MouseButton.LeftButton)
+    generator = next(d for d in window._dialogs if isinstance(d, GeneratorDialog))
+    generator.reject()
+    qtbot.mouseClick(window.master_button, Qt.MouseButton.LeftButton)
+    settings = next(d for d in window._dialogs if isinstance(d, VaultSettingsDialog))
+    settings.reject()
+    qtbot.mouseClick(window.backup_button, Qt.MouseButton.LeftButton)
+    backup = next(d for d in window._dialogs if isinstance(d, BackupDialog))
+    qtbot.mouseClick(backup.restore_button, Qt.MouseButton.LeftButton)
+    assert not window.controller.is_unlocked
+    assert not backup.isVisible()
+    wait_idle(qtbot, window)
+    assert window.stack.currentWidget() is window.locked_page
+    assert not window.generator_button.isEnabled()
+    window.close()
+
+
+def test_generator_slider_and_category_changes_update_output(qapp, qtbot):
+    from password_vault.dialogs import GeneratorDialog
+
+    dialog = GeneratorDialog()
+    qtbot.addWidget(dialog)
+    dialog.length_slider.setValue(32)
+    assert dialog.length.value() == 32
+    assert len(dialog.output.edit.text()) == 32
+    dialog.length.setValue(12)
+    assert dialog.length_slider.value() == 12
+    assert len(dialog.output.edit.text()) == 12
+    for category in dialog.categories:
+        category.setChecked(False)
+    assert dialog.output.edit.text() == ""
+    dialog.categories[2].setChecked(True)
+    assert len(dialog.output.edit.text()) == 12
+    assert set(dialog.output.edit.text()) <= set("0123456789")
+    dialog.reject()
+
+
+def test_editor_password_field_is_not_clipped_by_form_layout(qapp, qtbot):
+    from password_vault.dialogs import EntryDialog
+
+    dialog = EntryDialog()
+    qtbot.addWidget(dialog)
+    dialog.show()
+    qapp.processEvents()
+    field = dialog.secret
+    assert field.edit.geometry().bottom() < field.height()
+    dialog.reject()
+
+
+def test_revealing_long_password_keeps_controls_inside_dialog(qapp, qtbot):
+    from password_vault.dialogs import EntryDialog
+
+    dialog = EntryDialog()
+    qtbot.addWidget(dialog)
+    dialog.show()
+    dialog.fields["password"].setText("x" * 128)
+    dialog.secret.reveal.setChecked(True)
+    qapp.processEvents()
+    field = dialog.secret
+    right = field.mapTo(dialog, field.reveal.geometry().topRight()).x()
+    assert right < dialog.width()
+    assert field.edit.echoMode() == QLineEdit.EchoMode.Password
+    dialog.reject()

@@ -1,15 +1,17 @@
-"""Local desktop UI; vault objects and encryption stay in the worker service."""
+"""Quiet light desktop UI; vault objects and encryption stay in the worker service."""
 
-from PySide6.QtCore import QEvent, QSettings, Qt, QTimer
+from pathlib import Path
+
+from PySide6.QtCore import QEvent, QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
-    QFormLayout,
+    QFrame,
     QHBoxLayout,
     QInputDialog,
+    QLayout,
     QLineEdit,
-    QListWidget,
     QListWidgetItem,
     QMainWindow,
     QMessageBox,
@@ -21,21 +23,26 @@ from PySide6.QtWidgets import (
 )
 
 from .dialogs import (
+    BackupDialog,
     EntryDialog,
     GeneratorDialog,
     MasterPasswordDialog,
     PasswordField,
+    VaultSettingsDialog,
     plain_label,
 )
 from .session import ClipboardGuard, SessionClock, VaultController
+from .theme import ACCENT, SUMMARY_ROLE, LoginList, apply_theme, icon
 
 
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
+        apply_theme(self)
         self.setWindowTitle("Password Vault")
-        self.resize(1000, 660)
-        self.setMinimumSize(760, 520)
+        self.setWindowIcon(icon("shield", ACCENT))
+        self.resize(1120, 720)
+        self.setMinimumSize(900, 680)
         self.controller = VaultController(parent=self)
         self.clipboard = ClipboardGuard(QApplication.clipboard(), parent=self)
         self.clock = SessionClock()
@@ -49,7 +56,7 @@ class MainWindow(QMainWindow):
         self._build_vault()
         self.stack.setCurrentWidget(self.locked_page)
         self.controller.result.connect(self._result)
-        self.controller.error.connect(self._set_status)
+        self.controller.error.connect(self._show_error)
         self.controller.state_changed.connect(self._state_changed)
         self.controller.busy_changed.connect(self._busy_changed)
         self.timer = QTimer(self)
@@ -60,147 +67,346 @@ class MainWindow(QMainWindow):
         self.lock_shortcut = QShortcut(QKeySequence("Ctrl+L"), self)
         self.lock_shortcut.setContext(Qt.ShortcutContext.ApplicationShortcut)
         self.lock_shortcut.activated.connect(self.lock_vault)
+        self.search_shortcut = QShortcut(QKeySequence("Ctrl+K"), self)
+        self.search_shortcut.activated.connect(self._focus_search)
+
+    def _button(self, text, action, name=None, variant=None):
+        button = QPushButton(text.replace("&", "&&"))
+        if variant:
+            button.setProperty("variant", variant)
+        if name:
+            button.setIcon(
+                icon(
+                    name,
+                    "#ffffff"
+                    if variant == "primary"
+                    else ACCENT
+                    if variant == "nav" and text == "All logins"
+                    else "#68768e",
+                )
+            )
+            button.setIconSize(QSize(18, 18))
+        button.clicked.connect(action)
+        return button
 
     def _build_locked(self):
         self.locked_page = QWidget()
         layout = QVBoxLayout(self.locked_page)
-        layout.setContentsMargins(80, 40, 80, 40)
+        layout.setContentsMargins(30, 22, 30, 22)
         layout.addStretch()
-        title = plain_label("Your passwords. On your computer.")
-        title.setStyleSheet("font-size: 26px; font-weight: 600;")
-        layout.addWidget(title)
-        layout.addWidget(
-            plain_label("Open your encrypted local vault, or create one to get started.")
-        )
-        layout.addSpacing(20)
-        form = QFormLayout()
+        card = QFrame()
+        card.setObjectName("unlockCard")
+        card.setMaximumWidth(560)
+        form = QVBoxLayout(card)
+        form.setContentsMargins(34, 30, 34, 28)
+        form.setSpacing(12)
+        logo = plain_label()
+        logo.setPixmap(icon("shield", ACCENT).pixmap(32, 32))
+        logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        form.addWidget(logo)
+        title = plain_label("Welcome back.", "title")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        form.addWidget(title)
+        subtitle = plain_label("Your passwords. On your computer.", "muted")
+        subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        form.addWidget(subtitle)
+        form.addSpacing(12)
+        form.addWidget(plain_label("Vault file", "fieldLabel"))
         row = QHBoxLayout()
+        row.setSpacing(8)
         self.vault_path = QLineEdit(str(self.settings.value("last_vault", "")))
         self.vault_path.setPlaceholderText("Choose a .kdbx vault")
-        self.browse_button = QPushButton("Browse…")
-        self.browse_button.clicked.connect(self._browse)
+        self.vault_path.setAccessibleName("Vault file")
+        self.browse_button = self._button("Browse…", self._browse)
         row.addWidget(self.vault_path, 1)
         row.addWidget(self.browse_button)
-        form.addRow("Vault file", row)
+        form.addLayout(row)
+        form.addWidget(plain_label("Master password", "fieldLabel"))
         self.unlock_password = PasswordField()
         self.unlock_password.edit.setMaxLength(1024)
+        self.unlock_password.edit.setPlaceholderText("Enter your master password")
+        self.unlock_password.edit.setAccessibleName("Master password")
         self.unlock_password.edit.returnPressed.connect(self._unlock)
-        form.addRow("Master password", self.unlock_password)
-        layout.addLayout(form)
-        actions = QHBoxLayout()
-        self.unlock_button = QPushButton("Unlock vault")
+        form.addWidget(self.unlock_password)
+        self.unlock_button = self._button("Unlock vault", self._unlock, "lock", "primary")
         self.unlock_button.setDefault(True)
-        self.unlock_button.clicked.connect(self._unlock)
-        self.create_button = QPushButton("Create vault…")
-        self.create_button.clicked.connect(self._create)
-        self.restore_button = QPushButton("Restore backup…")
-        self.restore_button.clicked.connect(self._restore)
-        for button in [self.unlock_button, self.create_button, self.restore_button]:
-            actions.addWidget(button)
-        layout.addLayout(actions)
-        self.locked_status = plain_label("Locked · master password required")
-        layout.addWidget(self.locked_status)
-        layout.addSpacing(16)
-        layout.addWidget(
-            plain_label(
-                "Local storage • No cloud account • No password reset\n"
-                "Keep an encrypted backup on another device."
-            )
+        form.addWidget(self.unlock_button)
+        self.locked_status = plain_label("Locked · master password required", "muted")
+        self.locked_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        form.addWidget(self.locked_status)
+        secondary = QHBoxLayout()
+        self.create_button = self._button("Create a new vault", self._create, variant="quiet")
+        self.restore_button = self._button("Restore backup…", self._restore, variant="quiet")
+        secondary.addWidget(self.create_button)
+        secondary.addWidget(self.restore_button)
+        form.addLayout(secondary)
+        center = QHBoxLayout()
+        center.addStretch()
+        center.addWidget(card, 1)
+        center.addStretch()
+        layout.addLayout(center)
+        footer = plain_label(
+            "Local encrypted storage  ·  No cloud account  ·  No password reset", "caption"
         )
+        footer.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addSpacing(16)
+        layout.addWidget(footer)
         layout.addStretch()
         self.stack.addWidget(self.locked_page)
 
     def _build_vault(self):
         self.vault_page = QWidget()
-        layout = QVBoxLayout(self.vault_page)
-        layout.setContentsMargins(24, 20, 24, 20)
-        top = QHBoxLayout()
-        title = plain_label("Password Vault")
-        title.setStyleSheet("font-size: 24px; font-weight: 600;")
-        top.addWidget(title)
-        top.addStretch()
-        lock = QPushButton("Lock  ·  Ctrl+L")
-        lock.clicked.connect(self.lock_vault)
-        top.addWidget(lock)
-        layout.addLayout(top)
+        self.vault_page.setObjectName("vaultRoot")
+        root = QHBoxLayout(self.vault_page)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        sidebar = QFrame()
+        sidebar.setObjectName("sidebar")
+        sidebar.setFixedWidth(192)
+        nav = QVBoxLayout(sidebar)
+        nav.setContentsMargins(14, 27, 14, 18)
+        nav.setSpacing(5)
+        brand = QHBoxLayout()
+        brand.setContentsMargins(8, 0, 0, 24)
+        logo = plain_label()
+        logo.setPixmap(icon("shield", ACCENT).pixmap(30, 30))
+        brand.addWidget(logo)
+        brand.addWidget(plain_label("Vault", "brand"))
+        brand.addStretch()
+        nav.addLayout(brand)
+        nav.addWidget(plain_label("  WORKSPACE", "eyebrow"))
+        nav.addSpacing(5)
+        self.all_button = self._button("All logins", self._focus_search, "logins", "nav")
+        self.all_button.setCheckable(True)
+        self.all_button.setChecked(True)
+        self.generator_button = self._button(
+            "Generator", lambda: self._generator(), "generator", "nav"
+        )
+        self.backup_button = self._button("Backup & restore", self._backup_tools, "backup", "nav")
+        self.master_button = self._button("Vault settings", self._settings, "settings", "nav")
+        for button in [
+            self.all_button,
+            self.generator_button,
+            self.backup_button,
+            self.master_button,
+        ]:
+            nav.addWidget(button)
+        nav.addStretch()
+        self.vault_name = plain_label("Personal vault", "fieldLabel")
+        nav.addWidget(self.vault_name)
+        nav.addWidget(plain_label("Stored on this device", "caption"))
+        root.addWidget(sidebar)
+        main = QWidget()
+        main.setObjectName("mainPanel")
+        main_layout = QVBoxLayout(main)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
+        toolbar = QFrame()
+        toolbar.setObjectName("toolbar")
+        header = QVBoxLayout(toolbar)
+        header.setContentsMargins(26, 25, 26, 21)
+        header.setSpacing(19)
+        heading_row = QHBoxLayout()
+        heading_text = QVBoxLayout()
+        heading_text.setSpacing(4)
+        heading_text.addWidget(plain_label("All logins", "title"))
+        heading_text.addWidget(plain_label("A little less to remember.", "muted"))
+        heading_row.addLayout(heading_text, 1)
+        lock = self._button("Lock vault", self.lock_vault, "lock")
+        lock.setToolTip("Lock vault (Ctrl+L)")
+        self.add_button = self._button("Add login", lambda: self.open_editor(), "plus", "primary")
+        heading_row.addWidget(lock)
+        heading_row.addWidget(self.add_button)
+        header.addLayout(heading_row)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Search title, username or website")
+        self.search.setObjectName("searchInput")
+        self.search.setPlaceholderText("Search your logins")
+        self.search.setAccessibleName("Search title, username or website")
+        self.search.addAction(icon("search"), QLineEdit.ActionPosition.LeadingPosition)
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self._filter_entries)
-        layout.addWidget(self.search)
+        self.search.setToolTip("Search title, username or website (Ctrl+K)")
+        header.addWidget(self.search)
+        main_layout.addWidget(toolbar)
         splitter = QSplitter()
-        self.entries = QListWidget()
+        splitter.setHandleWidth(1)
+        splitter.setChildrenCollapsible(False)
+        list_panel = QFrame()
+        list_panel.setObjectName("listPanel")
+        list_panel.setMinimumWidth(250)
+        list_panel.setMaximumWidth(380)
+        list_layout = QVBoxLayout(list_panel)
+        list_layout.setContentsMargins(9, 18, 9, 9)
+        list_layout.setSpacing(8)
+        list_header = QHBoxLayout()
+        list_header.setContentsMargins(10, 0, 10, 0)
+        self.login_count = plain_label("0 LOGINS", "eyebrow")
+        list_header.addWidget(self.login_count)
+        list_header.addStretch()
+        list_header.addWidget(plain_label("A–Z", "caption"))
+        list_layout.addLayout(list_header)
+        self.entries = LoginList()
+        self.entries.setAccessibleName("Saved logins")
         self.entries.currentItemChanged.connect(self._selection_changed)
-        splitter.addWidget(self.entries)
+        list_layout.addWidget(self.entries, 1)
+        splitter.addWidget(list_panel)
+        self.detail_stack = QStackedWidget()
+        self.detail_stack.setMinimumWidth(300)
+        empty = QWidget()
+        empty_layout = QVBoxLayout(empty)
+        empty_layout.setContentsMargins(35, 30, 35, 30)
+        empty_layout.addStretch()
+        empty_icon = plain_label()
+        empty_icon.setPixmap(icon("shield", ACCENT).pixmap(42, 42))
+        empty_layout.addWidget(empty_icon)
+        self.empty_heading = plain_label("Your vault, ready for you.", "detailTitle")
+        self.empty_hint = plain_label("Add your first login to get started.", "muted")
+        empty_layout.addWidget(self.empty_heading)
+        empty_layout.addWidget(self.empty_hint)
+        empty_layout.addStretch()
+        self.detail_stack.addWidget(empty)
         details = QWidget()
         details_layout = QVBoxLayout(details)
-        self.detail_heading = plain_label("Select a login")
-        self.detail_heading.setStyleSheet("font-size: 20px; font-weight: 600;")
-        details_layout.addWidget(self.detail_heading)
-        form = QFormLayout()
+        details_layout.setContentsMargins(26, 28, 26, 21)
+        details_layout.setSpacing(8)
+        detail_top = QHBoxLayout()
+        detail_top.setSpacing(12)
+        self.detail_avatar = plain_label("", "avatar")
+        self.detail_avatar.setFixedSize(45, 45)
+        self.detail_avatar.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        detail_top.addWidget(self.detail_avatar)
+        detail_titles = QVBoxLayout()
+        detail_titles.setSpacing(3)
+        self.detail_heading = plain_label("Select a login", "detailTitle")
+        detail_titles.addWidget(self.detail_heading)
+        detail_titles.addWidget(plain_label("Login details", "muted"))
+        detail_top.addLayout(detail_titles, 1)
+        details_layout.addLayout(detail_top)
+        details_layout.addSpacing(13)
         self.username = QLineEdit()
         self.username.setReadOnly(True)
+        self.username.setAccessibleName("Username")
         self.website = QLineEdit()
+        self.website.setObjectName("websiteValue")
         self.website.setReadOnly(True)
+        self.website.setAccessibleName("Website")
         self.password_field = PasswordField(read_only=True)
         self.password = self.password_field.edit
-        form.addRow("Username", self.username)
-        form.addRow("Password", self.password_field)
-        form.addRow("Website", self.website)
-        details_layout.addLayout(form)
-        self.reuse_message = plain_label()
+        self.password.setAccessibleName("Saved password")
+        self.copy_username = self._button(
+            "", lambda: self._copy(self.username.text()), "copy", "icon"
+        )
+        self.copy_password = self._button(
+            "", lambda: self._copy(self.password.text()), "copy", "icon"
+        )
+        for button, label in [
+            (self.copy_username, "Copy username"),
+            (self.copy_password, "Copy password"),
+        ]:
+            button.setFixedSize(34, 34)
+            button.setAccessibleName(label)
+            button.setToolTip(label + " (clears after 20 seconds)")
+        for label, value, copy in [
+            ("Username", self.username, self.copy_username),
+            ("Password", self.password_field, self.copy_password),
+            ("Website", self.website, None),
+        ]:
+            edit = value.edit if isinstance(value, PasswordField) else value
+            edit.setProperty("embedded", True)
+            details_layout.addWidget(plain_label(label, "fieldLabel"))
+            field = QFrame()
+            field.setObjectName("fieldCard")
+            field_layout = QHBoxLayout(field)
+            field_layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
+            field_layout.setContentsMargins(9, 7, 9, 7)
+            field_layout.setSpacing(5)
+            field_layout.addWidget(value, 1)
+            if copy:
+                field_layout.addWidget(copy, 0, Qt.AlignmentFlag.AlignTop)
+            details_layout.addWidget(field)
+        self.reuse_message = plain_label("", "error")
         details_layout.addWidget(self.reuse_message)
-        row = QHBoxLayout()
-        self.copy_username = QPushButton("Copy username")
-        self.copy_username.clicked.connect(lambda: self._copy(self.username.text()))
-        self.copy_password = QPushButton("Copy password")
-        self.copy_password.clicked.connect(lambda: self._copy(self.password.text()))
-        row.addWidget(self.copy_username)
-        row.addWidget(self.copy_password)
-        details_layout.addLayout(row)
         edit_row = QHBoxLayout()
-        self.edit_button = QPushButton("Edit…")
-        self.edit_button.clicked.connect(self._edit)
-        self.delete_button = QPushButton("Delete…")
-        self.delete_button.clicked.connect(self._delete)
+        self.edit_button = self._button("Edit login", self._edit, "edit")
+        self.delete_button = self._button("Delete login", self._delete, variant="danger")
         edit_row.addWidget(self.edit_button)
+        edit_row.addStretch()
         edit_row.addWidget(self.delete_button)
         details_layout.addLayout(edit_row)
         details_layout.addStretch()
         details_layout.addWidget(
             plain_label(
-                "Copies expire after 20 seconds. Clipboard history may retain them.\n"
-                "Locks on minimize or after 5 minutes without interaction."
+                "Copies clear after 20 seconds or when you lock.\n"
+                "Clipboard history may retain copies.",
+                "caption",
             )
         )
-        splitter.addWidget(details)
-        splitter.setSizes([340, 600])
-        layout.addWidget(splitter, 1)
-        actions = QHBoxLayout()
-        self.add_button = QPushButton("Add login…")
-        self.add_button.clicked.connect(lambda: self.open_editor())
-        self.generator_button = QPushButton("Generate password…")
-        self.generator_button.clicked.connect(lambda: self._generator())
-        self.backup_button = QPushButton("Back up…")
-        self.backup_button.clicked.connect(self._backup)
-        self.master_button = QPushButton("Change master password…")
-        self.master_button.clicked.connect(self._change_master)
-        for button in [
-            self.add_button,
-            self.generator_button,
-            self.backup_button,
-            self.master_button,
-        ]:
-            actions.addWidget(button)
-        layout.addLayout(actions)
-        self.status = plain_label()
-        layout.addWidget(self.status)
+        self.detail_stack.addWidget(details)
+        splitter.addWidget(self.detail_stack)
+        splitter.setSizes([290, 630])
+        main_layout.addWidget(splitter, 1)
+        footer = QFrame()
+        footer.setObjectName("statusBar")
+        footer_layout = QHBoxLayout(footer)
+        footer_layout.setContentsMargins(19, 10, 19, 10)
+        self.status = plain_label("Local encrypted vault", "success")
+        footer_layout.addWidget(self.status, 1)
+        lock_hint = plain_label("5 min auto-lock · Ctrl+L to lock", "caption")
+        lock_hint.setWordWrap(False)
+        footer_layout.addWidget(lock_hint)
+        main_layout.addWidget(footer)
+        root.addWidget(main, 1)
         self.stack.addWidget(self.vault_page)
         self._summaries = []
         self._clear_details()
 
+    def _focus_search(self):
+        if self._can_use():
+            self.all_button.setChecked(True)
+            self.search.setFocus()
+
+    def _backup_tools(self):
+        if not self._can_use():
+            return
+        dialog = BackupDialog(self)
+
+        def backup():
+            dialog.accept()
+            self._backup()
+
+        def restore():
+            dialog.reject()
+            self.lock_vault("Vault locked. Choose Restore backup to continue.")
+
+        dialog.backup_requested.connect(backup)
+        dialog.restore_requested.connect(restore)
+        self._track_dialog(dialog)
+
+    def _settings(self):
+        if not self._can_use():
+            return
+        dialog = VaultSettingsDialog(self)
+
+        def change():
+            dialog.accept()
+            self._change_master()
+
+        dialog.change_requested.connect(change)
+        self._track_dialog(dialog)
+
     def _set_status(self, message):
-        (self.status if self.controller.is_unlocked else self.locked_status).setText(message)
+        label = self.status if self.controller.is_unlocked else self.locked_status
+        label.setText(message)
+        label.setProperty("role", "muted")
+        label.style().unpolish(label)
+        label.style().polish(label)
+
+    def _show_error(self, message):
+        self._set_status(message)
+        label = self.status if self.controller.is_unlocked else self.locked_status
+        label.setProperty("role", "error")
+        label.style().unpolish(label)
+        label.style().polish(label)
 
     def _browse(self):
         path, _ = QFileDialog.getOpenFileName(self, "Open vault", "", "Encrypted vault (*.kdbx)")
@@ -382,6 +588,10 @@ class MainWindow(QMainWindow):
             self.stack.setCurrentWidget(self.vault_page)
             self.search.setFocus()
             self._remember_path(self.vault_path.text())
+            name = Path(self.vault_path.text()).stem or "Personal vault"
+            self.vault_name.setText(
+                self.vault_name.fontMetrics().elidedText(name, Qt.TextElideMode.ElideMiddle, 160)
+            )
         else:
             self.clipboard.clear()
             for dialog in reversed(self._dialogs.copy()):
@@ -392,6 +602,7 @@ class MainWindow(QMainWindow):
             self.entries.clear()
             self._clear_details()
             self.status.clear()
+            self.vault_name.setText("Personal vault")
             self.stack.setCurrentWidget(self.locked_page)
         self._busy_changed(self.controller.busy)
 
@@ -399,7 +610,7 @@ class MainWindow(QMainWindow):
         if not isinstance(reason, str):
             reason = "Locked · master password required"
         self.controller.lock()
-        self.locked_status.setText(reason)
+        self._set_status(reason)
 
     def _busy_changed(self, busy):
         for widget in [
@@ -412,6 +623,7 @@ class MainWindow(QMainWindow):
         ]:
             widget.setEnabled(not busy)
         for widget in [
+            self.all_button,
             self.add_button,
             self.generator_button,
             self.backup_button,
@@ -437,6 +649,8 @@ class MainWindow(QMainWindow):
         self._selected_id = self._requested_id = None
         self._edit_requested = False
         self.detail_heading.setText("Select a login")
+        self.detail_avatar.clear()
+        self.detail_stack.setCurrentIndex(0)
         self.username.clear()
         self.password_field.clear()
         self.website.clear()
@@ -455,10 +669,27 @@ class MainWindow(QMainWindow):
                     label += "  ·  reused password"
                 item = QListWidgetItem(label)
                 item.setData(Qt.ItemDataRole.UserRole, entry.id)
+                item.setData(SUMMARY_ROLE, entry)
                 self.entries.addItem(item)
                 if entry.id == selected:
                     self.entries.setCurrentItem(item)
         self.entries.blockSignals(False)
+        count = self.entries.count()
+        self.login_count.setText(f"{count} LOGIN" + ("S" if count != 1 else ""))
+        self.entries.empty_text = (
+            "No matching logins.\nTry a different search."
+            if term
+            else "No logins yet.\nAdd your first login to get started."
+        )
+        self.entries.viewport().update()
+        self.empty_heading.setText(
+            "Select a login" if self._summaries else "Your vault, ready for you."
+        )
+        self.empty_hint.setText(
+            "Choose a login to view its details."
+            if self._summaries
+            else "Add your first login to get started."
+        )
         if self.entries.currentItem() is None:
             self._clear_details()
 
@@ -486,6 +717,8 @@ class MainWindow(QMainWindow):
             else:
                 self._selected_id = value.id
                 self.detail_heading.setText(value.title)
+                self.detail_avatar.setText(value.title[:1].upper())
+                self.detail_stack.setCurrentIndex(1)
                 self.username.setText(value.username)
                 self.password.setText(value.password)
                 self.website.setText(value.url)

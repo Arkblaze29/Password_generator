@@ -14,6 +14,7 @@ from PySide6.QtGui import QFont, QFontDatabase  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
+from password_vault.dialogs import MasterPasswordDialog  # noqa: E402
 from password_vault.ui import MainWindow  # noqa: E402
 from password_vault.vault import LoginDraft  # noqa: E402
 
@@ -47,6 +48,8 @@ def main():
 
         window.controller.request("create", Path(directory) / "dummy.kdbx", "dummy master password")
         wait()
+        app.processEvents()
+        window.grab().save(str(output / "empty-vault.png"))
         for title, user in [
             ("Personal email", "alex@example.test"),
             ("Code hosting", "alex-dev"),
@@ -58,9 +61,28 @@ def main():
         wait()
         app.processEvents()
         window.grab().save(str(output / "vault.png"))
+        window.resize(900, 680)
+        app.processEvents()
+        window.grab().save(str(output / "vault-minimum.png"))
+        window.resize(1120, 720)
         dialog = window.open_editor()
         app.processEvents()
         dialog.grab().save(str(output / "editor.png"))
+        dialog.reject()
+        for name, open_dialog in [
+            ("generator", window._generator),
+            ("backup", window._backup_tools),
+            ("settings", window._settings),
+        ]:
+            open_dialog()
+            app.processEvents()
+            dialog = window._dialogs[-1]
+            dialog.grab().save(str(output / f"{name}.png"))
+            dialog.reject()
+        dialog = window._track_dialog(MasterPasswordDialog(window))
+        app.processEvents()
+        dialog.grab().save(str(output / "master.png"))
+        dialog.reject()
         window.lock_vault()
         wait()
         window.close()

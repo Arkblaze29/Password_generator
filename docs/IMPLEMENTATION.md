@@ -57,3 +57,11 @@ Old backups still require the master password active when they were made.
 See VERIFICATION.md for the test/build/audit evidence and remaining native
 platform gates. No real credentials used. Full Linux packaging/native execution
 remains unverified; Windows package smoke uses offscreen Qt.
+
+## Quiet light refresh
+
+The user subsequently selected and approved the Quiet light mockup. See
+QUIET_LIGHT_DESIGN.md for the visual scope and implementation decisions, and
+VERIFICATION.md for the 47-test verification and independent review. The refresh
+uses the same dependencies and preserves encryption, persistence and session
+handling. New work remains uncommitted unless separately authorized.

@@ -3,6 +3,35 @@
 Date: 2026-12-06. Host: Windows x64, Python 3.14.6. All credentials used in
 verification are dummy data. No commits, pushes, releases or deployments made.
 
+## Quiet light UI refresh
+
+The user approved the Quiet light direction, implemented with the existing
+PySide6 dependencies. Vault encryption, storage and session-controller code were
+not changed. The UI now has sidebar navigation, coordinated dialogs, inline
+copy/reveal controls, meaningful empty states and a 900×680 minimum layout.
+
+- Final combined suite: **47 passed**, including the configured KeePassXC
+  interoperability test. Additional UI regressions cover sidebar utility flows,
+  generator slider/category synchronization, composite field clipping and
+  long-password reveal bounds. Command: `python -m pytest -q
+  --basetemp=build/quiet-light-test-temp -p no:cacheprovider`, with `KEEPASSXC_CLI`
+  configured and `QT_QPA_PLATFORM=offscreen`.
+- Ruff lint/format, dependency consistency (`pip check`) and diff whitespace
+  checks passed. No dependencies were added or changed.
+- The refreshed Windows package rebuilt successfully and its packaged
+  create/save/lock/reopen/copy/backup/restore self-test passed. Updated executable,
+  ZIP and checksum are under `dist/`; log: `build/packaging-quiet-light.log`.
+- Rendered and visually inspected locked, empty/populated vault, 900×680 vault,
+  entry editor, generator, master-password, backup and settings screens using
+  temporary dummy data.
+- Focused independent review found a long-password reveal layout overflow. A
+  failing regression reproduced it; the reveal label's horizontal size policy
+  was constrained while preserving field height. The reviewer confirmed 128- and
+  10,000-character inputs stay within the dialog and password inputs remain
+  masked. No remaining issue was found in the focused recheck.
+- Native platform readiness limitations below still apply; offscreen checks do
+  not establish native Linux theme, font, clipboard or suspend/resume behavior.
+
 ## Observed checks
 
 - Final combined suite: **43 passed**, including independent KeePassXC testing,
