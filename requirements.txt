@@ -1,0 +1,2 @@
+# Complete pinned runtime dependencies. Direct dependencies also live in pyproject.toml.
+-r requirements.lock

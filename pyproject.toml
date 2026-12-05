@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools==84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "personal-password-vault"
+version = "0.1.0"
+description = "A local PySide6 password manager with encrypted KDBX storage"
+requires-python = ">=3.12,<3.15"
+dependencies = ["PySide6-Essentials==6.12.1", "pykeepass==4.2.0"]
+
+[project.gui-scripts]
+password-vault = "password_vault.app:main"
+
+[tool.setuptools.packages.find]
+include = ["password_vault*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+qt_api = "pyside6"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
