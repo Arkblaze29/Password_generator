@@ -10,3 +10,4 @@ dist/
 *.keyx
 .*.tmp
 .superpowers/
+/CODEX_HANDOFF.md
